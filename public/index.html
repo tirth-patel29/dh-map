@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bus Tracking - Select Your Bus</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <div class="landing-page">
+      <div class="landing-content">
+        <h1>Select Your Bus</h1>
+        <p class="subtitle">Choose a bus to track its location in real-time</p>
+        
+        <div class="bus-selection">
+          <button class="bus-btn" onclick="selectBus('bus1')">
+            <span class="bus-number">Bus 1</span>
+            <span class="bus-name">Dhanlaxmi 1</span>
+          </button>
+          
+          <button class="bus-btn" onclick="selectBus('bus2')">
+            <span class="bus-number">Bus 2</span>
+            <span class="bus-name">Dhanlaxmi 2</span>
+          </button>
+        </div>
+
+        <div class="info-section">
+          <h3>How to use:</h3>
+          <ol>
+            <li>Select a bus from above</li>
+            <li>View real-time tracking on the map</li>
+            <li>See the bus path as it moves</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function selectBus(busId) {
+      window.location.href = `track.html?busId=${busId}`;
+    }
+  </script>
+</body>
+</html>

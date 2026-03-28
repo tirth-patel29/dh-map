@@ -1,0 +1,23 @@
+{
+  "name": "bus-tracking-app",
+  "version": "1.0.0",
+  "description": "Real-time bus tracking application using Node.js, Socket.io, and Leaflet",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "bus",
+    "tracking",
+    "realtime",
+    "socket.io",
+    "leaflet"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.5.4"
+  }
+}

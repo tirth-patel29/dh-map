@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bus Tracker - Location Sharing</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="tracker-container">
+    <div class="tracker-content">
+      <h1>🚌 Bus Location Tracker</h1>
+      <p class="subtitle">For Bus Drivers</p>
+
+      <div class="bus-picker">
+        <label for="busSelect">Select Your Bus:</label>
+        <select id="busSelect">
+          <option value="">-- Choose a bus --</option>
+          <option value="bus1">Dhanlaxmi 1</option>
+          <option value="bus2">Dhanlaxmi 2</option>
+        </select>
+      </div>
+
+      <div class="tracker-controls">
+        <button id="startBtn" class="btn btn-primary" onclick="startTracking()">
+          📍 Start Sharing Location
+        </button>
+        <button id="stopBtn" class="btn btn-danger" onclick="stopTracking()" style="display: none;">
+          ⏹️ Stop Sharing Location
+        </button>
+        <button id="resetBtn" class="btn btn-reset" onclick="resetPath()" style="display: none;" title="Clear tracking history">
+          🗑️ Reset Path
+        </button>
+      </div>
+
+      <div id="status" class="tracker-status">
+        <p id="statusMessage">Status: Ready</p>
+      </div>
+
+      <div id="locationInfo" class="location-info" style="display: none;">
+        <h3>Current Location</h3>
+        <p id="latText">Latitude: --</p>
+        <p id="lngText">Longitude: --</p>
+        <p id="accuracyText">Accuracy: -- meters</p>
+        <p id="speedText">Speed: -- km/h</p>
+        <p id="sentCount">Locations sent: 0</p>
+      </div>
+
+      <div class="info-box">
+        <h3>ℹ️ Important Notes:</h3>
+        <ul>
+          <li>Make sure location services are enabled on your device</li>
+          <li>Keep this page open while driving</li>
+          <li>Location is sent every 3-5 seconds</li>
+          <li>Users tracking this bus will see your location in real-time</li>
+        </ul>
+      </div>
+
+      <button class="back-tracker-btn" onclick="goHome()">← Back to Home</button>
+    </div>
+  </div>
+http://localhost:3000/tracker.html?busId=bus1&token=SECRET123
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+
+  <script>
+    let watchId = null;
+    let isTracking = false;
+    let selectedBusId = '';
+    let authToken = '';
+    let locationsSent = 0;
+    const socket = io();
+
+    // Get elements
+    const busSelect = document.getElementById('busSelect');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const statusMessage = document.getElementById('statusMessage');
+    const locationInfo = document.getElementById('locationInfo');
+
+    // ========== SECURITY: Extract token and busId from URL ==========
+    function initializeFromURL() {
+      const urlParams = new URLSearchParams(window.location.search);
+      selectedBusId = urlParams.get('busId');
+      authToken = urlParams.get('token');
+
+      console.log('🔍 Initializing from URL:', { busId: selectedBusId, token: authToken });
+
+      // If URL has valid credentials, auto-select bus
+      if (selectedBusId && authToken) {
+        busSelect.value = selectedBusId;
+        busSelect.disabled = true;
+        startBtn.disabled = false;  // Enable button
+        console.log('✅ Valid credentials loaded. Button enabled.');
+        updateStatus('🔐 Credentials loaded from URL', 'connected');
+      } else {
+        startBtn.disabled = true;
+        console.log('❌ Invalid or missing credentials in URL');
+        updateStatus('❌ Invalid or missing credentials in URL', 'error');
+      }
+    }
+
+    // Handle bus selection (only if not pre-selected from URL)
+    busSelect.addEventListener('change', (e) => {
+      if (!authToken) {  // Only allow manual selection if no URL token
+        selectedBusId = e.target.value;
+        if (selectedBusId) {
+          startBtn.disabled = false;
+        } else {
+          startBtn.disabled = true;
+        }
+      }
+    });
+
+    // Start tracking
+    function startTracking() {
+      console.log('🚀 Start button clicked!');
+      
+      if (!selectedBusId || !authToken) {
+        console.error('❌ Missing credentials:', { selectedBusId, authToken });
+        alert('Missing busId or token. Open via secure URL: /tracker.html?busId=bus1&token=SECRET123');
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        console.error('❌ Geolocation not supported');
+        alert('Geolocation is not supported by your browser');
+        return;
+      }
+
+      console.log('✅ Starting location tracking for:', selectedBusId);
+      
+      isTracking = true;
+      busSelect.disabled = true;
+      startBtn.style.display = 'none';
+      stopBtn.style.display = 'block';
+      resetBtn.style.display = 'block';
+      locationInfo.style.display = 'block';
+      locationsSent = 0;
+
+      updateStatus('🟢 Tracking started - Getting location...', 'connected');
+
+      // Watch position - continuous updates
+      watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const { latitude, longitude, accuracy, speed } = position.coords;
+          
+          // ========== SECURITY: Send location WITH token ==========
+          socket.emit('location', {
+            busId: selectedBusId,
+            token: authToken,  // Include token in every request
+            lat: latitude,
+            lng: longitude
+          });
+
+          // Update display
+          document.getElementById('latText').textContent = `Latitude: ${latitude.toFixed(6)}`;
+          document.getElementById('lngText').textContent = `Longitude: ${longitude.toFixed(6)}`;
+          document.getElementById('accuracyText').textContent = `Accuracy: ${accuracy.toFixed(0)} meters`;
+          
+          // Speed is in m/s, convert to km/h
+          const speedKmh = speed ? (speed * 3.6).toFixed(1) : 0;
+          document.getElementById('speedText').textContent = `Speed: ${speedKmh} km/h`;
+          
+          locationsSent++;
+          document.getElementById('sentCount').textContent = `Locations sent: ${locationsSent}`;
+
+          updateStatus('🟢 Location sent successfully', 'connected');
+          console.log(`📍 Location sent for ${selectedBusId}: ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`);
+        },
+        (error) => {
+          console.error('Geolocation error:', error);
+          let errorMsg = '';
+          switch(error.code) {
+            case error.PERMISSION_DENIED:
+              errorMsg = 'Location permission denied. Please enable location access in browser settings.';
+              break;
+            case error.POSITION_UNAVAILABLE:
+              errorMsg = 'Location information is unavailable. Check your GPS/location services.';
+              break;
+            case error.TIMEOUT:
+              errorMsg = 'Location request timed out. Retrying...';
+              break;
+            default:
+              errorMsg = 'An error occurred while getting location.';
+          }
+          updateStatus(`⚠️ ${errorMsg}`, 'error');
+        },
+        {
+          enableHighAccuracy: true,    // Use GPS, not just cell towers
+          timeout: 15000,              // Wait up to 15 seconds for location
+          maximumAge: 0                // Always get fresh location, no caching
+        }
+      );
+
+      // Notify server that tracker started (with token)
+      socket.emit('trackerStarted', { busId: selectedBusId, token: authToken });
+    }
+
+    // Stop tracking
+    function stopTracking() {
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+
+      isTracking = false;
+      busSelect.disabled = false;
+      startBtn.style.display = 'block';
+      stopBtn.style.display = 'none';
+      resetBtn.style.display = 'none';
+      locationInfo.style.display = 'none';
+
+      updateStatus('🔴 Tracking stopped', 'disconnected');
+      console.log('Location tracking stopped');
+    }
+
+    // Reset path (clear location counter)
+    function resetPath() {
+      locationsSent = 0;
+      document.getElementById('sentCount').textContent = `Locations sent: 0`;
+      updateStatus('🔄 Path cleared. Ready to continue.', 'connected');
+      console.log('📍 Tracking history cleared');
+    }
+
+    // Update status message
+    function updateStatus(message, type) {
+      statusMessage.textContent = `Status: ${message}`;
+      const statusDiv = document.getElementById('status');
+      statusDiv.className = `tracker-status ${type}`;
+    }
+
+    // Go back to home
+    function goHome() {
+      if (isTracking) {
+        if (confirm('Tracking is active. Are you sure you want to stop and go back?')) {
+          stopTracking();
+          window.location.href = '/';
+        }
+      } else {
+        window.location.href = '/';
+      }
+    }
+
+    // ========== SECURITY: Handle server responses ==========
+    socket.on('locationAck', (data) => {
+      console.log('Location accepted by server:', data);
+    });
+
+    socket.on('locationError', (error) => {
+      console.error('Location error:', error);
+      updateStatus(`⚠️ Server rejected: ${error.error}`, 'error');
+      stopTracking();
+    });
+
+    socket.on('trackerConfirmed', (data) => {
+      console.log('Tracker confirmed by server:', data);
+      updateStatus('🟢 Connected to server', 'connected');
+    });
+
+    socket.on('trackerError', (error) => {
+      console.error('Tracker error:', error);
+      updateStatus(`❌ Auth failed: ${error.error}`, 'error');
+    });
+
+    socket.on('connect_error', (error) => {
+      console.error('Connection error:', error);
+      updateStatus('⚠️ Connection error to server', 'error');
+    });
+
+    socket.on('disconnect', () => {
+      updateStatus('🔴 Disconnected from server', 'disconnected');
+    });
+
+    // Cleanup on page unload
+    window.addEventListener('beforeunload', () => {
+      if (isTracking) {
+        stopTracking();
+      }
+    });
+
+    // Initialize from URL on page load
+    window.addEventListener('load', () => {
+      console.log('📄 Page loaded. Initializing...');
+      initializeFromURL();
+      console.log('✅ Initialization complete');
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bus Tracking - Live Map</title>
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="tracking-header">
+    <div class="header-content">
+      <button class="back-btn" onclick="goBack()">← Back</button>
+      <div class="bus-info">
+        <h2 id="busName">Bus Loading...</h2>
+        <span id="status" class="status">Waiting for location...</span>
+      </div>
+      <div class="header-buttons">
+        <button class="center-btn" onclick="centerToBus()" title="Center map on bus">📍</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="map" class="map-container"></div>
+
+  <div class="tracking-info">
+    <p id="coordinates">Coordinates: --</p>
+    <p id="lastUpdate">Last update: --</p>
+    <p id="connectionStatus">🔌 --</p>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <!-- Socket.io -->
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+
+  <script>
+    // Get busId from URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const busId = urlParams.get('busId');
+
+    if (!busId || (busId !== 'bus1' && busId !== 'bus2')) {
+      alert('Invalid bus ID. Please select a bus from the home page.');
+      window.location.href = '/';
+    }
+
+    // Map variables
+    let map;
+    let busMarker;
+    let userMarker;  // Blue dot for user
+    let polyline;
+    let userWatchId;  // For user location tracking
+    const pathCoordinates = [];
+    let busName = 'Unknown Bus';
+    let lastLocationTime = null;
+    let lastLocationUpdateTimer = null;
+    let busLatLng = null;
+    let isFirstBusUpdate = true;
+    let isSocketConnected = false;
+
+    // Initialize Socket.io
+    const socket = io();
+
+    // Socket connection events
+    socket.on('connect', () => {
+      console.log('✅ Connected to server');
+      isSocketConnected = true;
+      updateConnectionStatus('Connected', 'connected');
+    });
+
+    socket.on('connect_error', (error) => {
+      console.error('Connection error:', error);
+      updateConnectionStatus('Connection error', 'error');
+      updateStatus('⚠️ Connection error', 'error');
+    });
+
+    socket.on('reconnect', () => {
+      console.log('🔄 Reconnected to server');
+      updateConnectionStatus('Reconnected', 'connected');
+      updateTrackerStatus();
+    });
+
+    socket.on('disconnect', () => {
+      console.log('🔌 Disconnected from server');
+      isSocketConnected = false;
+      updateConnectionStatus('Disconnected', 'disconnected');
+      updateStatus('🔴 Disconnected', 'disconnected');
+    });
+
+    // Receive initial bus data
+    socket.on('initialBuses', (buses) => {
+      if (buses[busId]) {
+        busName = buses[busId].name;
+        document.getElementById('busName').textContent = `📍 ${busName}`;
+      }
+    });
+
+    // ========== STATUS: Update based on last location time ==========
+    function updateTrackerStatus() {
+      if (!lastLocationTime) {
+        updateStatus('🟡 Waiting for location...', 'connecting');
+        return;
+      }
+
+      const secondsAgo = Math.floor((Date.now() - lastLocationTime) / 1000);
+      
+      // 🟢 Live: Location < 10 seconds old
+      if (secondsAgo < 10) {
+        updateStatus('🟢 Live', 'connected');
+      }
+      // 🟡 Weak: Location 10-30 seconds old
+      else if (secondsAgo < 30) {
+        updateStatus('🟡 Weak', 'weak');
+      }
+      // 🔴 Offline: Location > 30 seconds old
+      else {
+        updateStatus('🔴 Offline', 'offline');
+      }
+    }
+
+    // Listen for location updates
+    socket.on('busLocation', (data) => {
+      // Only update if it's for the selected bus
+      if (data.busId !== busId) return;
+
+      const { lat, lng, name, timestamp } = data;
+      busLatLng = [lat, lng];
+
+      // Update last location time
+      lastLocationTime = timestamp || Date.now();
+      updateTrackerStatus();
+
+      // Update bus name if needed
+      busName = name;
+      document.getElementById('busName').textContent = `📍 ${name}`;
+
+      // Add to path
+      pathCoordinates.push([lat, lng]);
+
+      // Update or create marker
+      if (!busMarker) {
+        busMarker = L.marker([lat, lng], {
+          title: busName,
+          icon: L.icon({
+            iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
+            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+            iconSize: [25, 41],
+            iconAnchor: [12, 41],
+            popupAnchor: [1, -34],
+            shadowSize: [41, 41]
+          })
+        }).addTo(map);
+
+        // Center map on first update
+        if (isFirstBusUpdate) {
+          map.setView([lat, lng], 15);
+          isFirstBusUpdate = false;
+        }
+      } else {
+        // Smooth marker update (no jarring center shift)
+        busMarker.setLatLng([lat, lng]);
+      }
+
+      // Update or create polyline
+      if (!polyline) {
+        polyline = L.polyline(pathCoordinates, {
+          color: '#0066ff',
+          weight: 3,
+          opacity: 0.7,
+          smoothFactor: 1.0
+        }).addTo(map);
+      } else {
+        polyline.setLatLngs(pathCoordinates);
+      }
+
+      // Update info
+      document.getElementById('coordinates').textContent = `📍 Bus: ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      
+      const secondsAgo = Math.floor((Date.now() - lastLocationTime) / 1000);
+      const timeStr = secondsAgo === 0 ? 'just now' : `${secondsAgo}s ago`;
+      document.getElementById('lastUpdate').textContent = `Last update: ${timeStr}`;
+    });
+
+    // ========== Auto-update "Last update" time display ==========
+    function startLastUpdateTimer() {
+      if (lastLocationUpdateTimer) clearInterval(lastLocationUpdateTimer);
+      
+      lastLocationUpdateTimer = setInterval(() => {
+        if (lastLocationTime) {
+          const secondsAgo = Math.floor((Date.now() - lastLocationTime) / 1000);
+          const timeStr = secondsAgo === 0 ? 'just now' : `${secondsAgo}s ago`;
+          document.getElementById('lastUpdate').textContent = `Last update: ${timeStr}`;
+          updateTrackerStatus();  // Also update status indicator
+        }
+      }, 1000);  // Update every second
+    }
+
+    // Listen for tracker reset (when another tracker takes over)
+    socket.on('trackerReset', (data) => {
+      if (data.busId === busId) {
+        console.log('⚠️ Tracker was reset. Waiting for new tracker...');
+        lastLocationTime = null;
+        isFirstBusUpdate = true;
+        updateStatus('🔄 Waiting for new tracker...', 'connecting');
+      }
+    });
+
+    // Initialize map
+    function initMap() {
+      map = L.map('map').setView([23.1815, 79.9864], 13);
+
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap contributors',
+        maxZoom: 19
+      }).addTo(map);
+
+      // Add user location tracking
+      startUserLocationTracking();
+    }
+
+    // ========== USER LOCATION (Blue Dot) ==========
+    function startUserLocationTracking() {
+      if (!navigator.geolocation) {
+        console.log('Geolocation not available');
+        return;
+      }
+
+      // Get user's location periodically
+      userWatchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const { latitude, longitude } = position.coords;
+
+          // Create or update user marker (blue dot)
+          if (!userMarker) {
+            userMarker = L.circleMarker([latitude, longitude], {
+              color: '#0066ff',
+              fillColor: '#0066ff',
+              fillOpacity: 0.8,
+              radius: 6,
+              weight: 2,
+              title: 'Your Location'
+            }).addTo(map);
+          } else {
+            userMarker.setLatLng([latitude, longitude]);
+          }
+        },
+        (error) => {
+          console.log('User location unavailable:', error.message);
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: 10000,
+          maximumAge: 5000  // Cache location for 5 seconds
+        }
+      );
+    }
+
+    // ========== CENTER MAP TO BUS ==========
+    function centerToBus() {
+      if (busLatLng) {
+        map.setView(busLatLng, 15);
+        console.log('🎯 Centered map on bus');
+      } else {
+        alert('Bus location not available yet. Please wait for first update.');
+      }
+    }
+
+    // Update status indicator
+    function updateStatus(message, type) {
+      const statusEl = document.getElementById('status');
+      statusEl.textContent = message;
+      statusEl.className = `status ${type}`;
+    }
+
+    // Update connection status
+    function updateConnectionStatus(status, type) {
+      const connEl = document.getElementById('connectionStatus');
+      if (type === 'connected') {
+        connEl.textContent = '🔌 Connected';
+      } else if (type === 'disconnected') {
+        connEl.textContent = '🔌 Disconnected';
+      } else {
+        connEl.textContent = '🔌 ' + status;
+      }
+    }
+
+    // Go back to home
+    function goBack() {
+      window.location.href = '/';
+    }
+
+    // Initialize when page loads
+    window.addEventListener('load', () => {
+      initMap();
+      updateStatus('🟡 Connecting...', 'connecting');
+      startLastUpdateTimer();
+    });
+
+    // Cleanup on unload
+    window.addEventListener('beforeunload', () => {
+      if (lastLocationUpdateTimer) clearInterval(lastLocationUpdateTimer);
+      if (userWatchId) navigator.geolocation.clearWatch(userWatchId);
+    });
+  </script>
+</body>
+</html>
